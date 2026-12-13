@@ -18,6 +18,9 @@ class _Cursor:
     child_stage: Stage = Stage("start")
 
 
+CHECKPOINT_TYPES = (_Cursor,)
+
+
 def _current(session: Run, stage: Stage) -> _Cursor:
     if stage.name == "start":
         return _Cursor(0, session.task.request, 0)
@@ -34,7 +37,8 @@ def _advance(
         slot=slot, history_start=cursor.history_start,
     )
     if isinstance(outcome, Stage):
-        return Stage("resume", replace(cursor, child_stage=outcome))
+        child_stage = replace(outcome, wait_for=None)
+        return Stage("resume", replace(cursor, child_stage=child_stage), wait_for=outcome.wait_for)
     return outcome
 
 

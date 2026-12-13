@@ -1,5 +1,7 @@
 # arcloom-compose
 
+`Stage("next", data, wait_for="approved")` 会把等待信号逐层传给宿主。恢复时子策略从原阶段继续，保留位置、请求和历史偏移。持久化时把 `arcloom_compose.CHECKPOINT_TYPES` 加入应用的检查点类型白名单。
+
 将独立实现的策略组合在同一次 ArcLoom 运行中。需要 Python 3.9+。假设内核已检出到同级目录，在当前仓库运行以下命令。
 
 ```shell

@@ -23,6 +23,25 @@ class Upper:
 
 
 class SequenceTests(unittest.TestCase):
+    def test_wait_propagates_through_nested_composition(self):
+        class Approve:
+            name = "approve"
+
+            def step(self, session, stage):
+                if stage.name == "start":
+                    return Stage("approved", session.task.request, wait_for="approved")
+                return Reply(stage.data + session.event["suffix"])
+
+        flow = Sequence(Trim(), Sequence(Approve(), Upper()))
+        host = Profile("approval", strategy=flow).build()
+        task = Task("id", "  picked  ")
+        waiting = host.run(task)
+        self.assertEqual(waiting.status, "waiting")
+        self.assertEqual(waiting.checkpoint.stage.wait_for, "approved")
+        result = host.run(task, resume=waiting.checkpoint, event={"kind": "approved", "suffix": "!"})
+        self.assertEqual(result.answer, "PICKED!")
+        self.assertEqual(result.strategy_steps, 14)
+
     def test_nested_sequence_preserves_child_stage_and_resets_between_runs(self):
         events = []
         host = Profile("nested", strategy=Sequence(Trim(), Sequence(Upper()))).build(events.append)
