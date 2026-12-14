@@ -124,6 +124,20 @@ class Node:
     accepts: Callable = lambda values: True
     validates: Callable = lambda result: True
     parallel_safe: bool = False
+    version: str = "1"
+    write: bool = False
+
+    def __post_init__(self):
+        if not self.version or (self.write and self.parallel_safe):
+            raise ValueError("Expected a version and serial writes")
+
+
+@dataclass(frozen=True)
+class Revision:
+    number: int
+    signatures: dict
+    values: dict
+    history: tuple
 
 
 class Plan:
@@ -141,6 +155,37 @@ class Plan:
                 raise ValueError("Missing dependency or cycle")
             self.levels.append(level)
             remaining -= {n.name for n in level}
+
+    def revise(self, *, previous=None, changes=None, workers=2, signal=None):
+        """Reuse prior results, invalidate downstream reads and fail closed on stale writes."""
+        changes = dict(changes or {})
+        if not changes.keys() <= self.nodes.keys() or any(
+                not isinstance(reason, str) or not reason.strip() for reason in changes.values()):
+            raise ValueError("Expected a reason per changed node")
+        signatures = {n.name: (n.version, tuple(n.needs), n.write) for n in self.nodes.values()}
+        old = previous.signatures if previous else {}
+        prior = previous.values if previous else {}
+        history = previous.history if previous else ()
+        number = previous.number + 1 if previous else 1
+        invalid = dict(changes)
+        writes = {key for record in history for key in record["writes"]}
+        for level in self.levels:
+            for n in level:
+                if n.name not in prior:
+                    invalid.setdefault(n.name, "new")
+                elif signatures[n.name] != old.get(n.name):
+                    invalid.setdefault(n.name, "definition")
+                parents = tuple(k for k in n.needs if k in invalid)
+                if parents:
+                    invalid.setdefault(n.name, "upstream/" + ",".join(parents))
+                if n.name in invalid and n.name in writes:
+                    raise ValueError(f"Reconcile prior write before replanning: {n.name}")
+        values = self.run(workers=workers, prior=prior, changed=invalid, signal=signal)
+        record = {"revision": number, "reasons": invalid, "completed": tuple(values),
+                  "removed": tuple(sorted(set(old) - set(signatures))),
+                  "reused": tuple(k for k in values if k not in invalid),
+                  "writes": tuple(k for k in invalid if self.nodes[k].write)}
+        return Revision(number, signatures, values, (*history, record))
 
     def run(self, *, workers=2, prior=None, changed=(), signal=None):
         from concurrent.futures import ThreadPoolExecutor

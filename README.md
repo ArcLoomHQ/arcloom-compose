@@ -2,7 +2,7 @@
 
 在同一次运行中串联或嵌套独立执行策略，沿用总预算和轨迹路径。
 
-**Python 3.9+** · [版本 0.1.3](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.4](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -106,6 +106,8 @@ assert result.answer == "Update"
 ```
 
 条件函数接收字符串，建议使用可复现的判断。重复执行的操作应当能安全重做。遇到 `failed` 或 `needs_input`，组合立即交回结果。嵌套执行使用同一条同步调用栈，策略阶段和偏移随当前运行保存。
+
+使用 `first = plan.revise()` 保留第一次结果，`next_plan.revise(previous=first, changes={"query": "goal_changed"})` 根据目标变化、节点 `version` 和依赖关系向下游传播失效原因。`history` 记录每次变更、移除、复用和已完成节点。标记 `write=True` 的旧写节点若需重做，在执行任何节点前拒绝，先核对旧回执。节点版本由作者更新，首次写入中途崩溃时仍需持久幂等存储。[修订与防重复测试](tests/test_revision.py)
 
 ## 测试与验证
 
