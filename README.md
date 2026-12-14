@@ -2,7 +2,7 @@
 
 在同一次运行中串联或嵌套独立执行策略，沿用总预算和轨迹路径。
 
-**Python 3.9+** · [版本 0.1.1](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.2](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -41,6 +41,10 @@ ok!!
 ```
 
 ## 使用说明
+
+### 显式依赖和无进展检测
+
+`Plan(Node(...), ...)` 按依赖生成执行层。输入与输出分别用 accepts、validates 校验，同一层全部显式标记 parallel_safe 才并发。`plan.run(prior=old, changed={"a"})` 只重算指定节点及下游，应用需确认输入版本、保留原计划，写入节点须经业务确认再重跑。`ProgressGuard` 在连续相同的阶段指纹超过 max_repeats 后返回 no_progress，指纹只能使用已脱敏的可序列化数据。
 
 `Stage("next", data, wait_for="approved")` 会把等待信号逐层传给宿主。恢复时子策略从原阶段继续，保留位置、请求和历史偏移。持久化时把 `arcloom_compose.CHECKPOINT_TYPES` 加入应用的检查点类型白名单。
 

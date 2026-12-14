@@ -114,3 +114,89 @@ class Repeat:
             session.emit("repeat_limit", iterations=iteration, strategy=self.child.name)
             return Reply("Repeat exhausted its iteration limit.", "failed")
         return Stage("repeat", _Cursor(iteration, outcome.text, len(session.state.history)))
+
+
+@dataclass(frozen=True)
+class Node:
+    name: str
+    needs: tuple
+    execute: Callable
+    accepts: Callable = lambda values: True
+    validates: Callable = lambda result: True
+    parallel_safe: bool = False
+
+
+class Plan:
+    """Deterministic DAG. Parallel nodes must be explicit, independent reads."""
+
+    def __init__(self, *nodes):
+        self.nodes = {n.name: n for n in nodes}
+        if not nodes or len(self.nodes) != len(nodes) or any(not n.name for n in nodes):
+            raise ValueError("Expected unique named nodes")
+        remaining = set(self.nodes)
+        self.levels = []
+        while remaining:
+            level = [n for n in nodes if n.name in remaining and set(n.needs) <= self.nodes.keys() - remaining]
+            if not level:
+                raise ValueError("Missing dependency or cycle")
+            self.levels.append(level)
+            remaining -= {n.name for n in level}
+
+    def run(self, *, workers=2, prior=None, changed=(), signal=None):
+        from concurrent.futures import ThreadPoolExecutor
+        from copy import deepcopy
+
+        invalid = set(changed)
+        if not invalid <= self.nodes.keys():
+            raise ValueError("Unknown changed node")
+        values = {}
+        def execute(node):
+            if signal:
+                signal.check()
+            inputs = {key: deepcopy(values[key]) for key in node.needs}
+            if not node.accepts(inputs):
+                raise ValueError(f"Invalid input to {node.name}")
+            if prior is not None and node.name in prior and node.name not in invalid:
+                result = deepcopy(prior[node.name])
+            else:
+                result = node.execute(inputs)
+            if not node.validates(result):
+                raise ValueError(f"Invalid result from {node.name}")
+            return result
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for level in self.levels:
+                for node in level:
+                    if invalid.intersection(node.needs) or (prior is not None and node.name not in prior):
+                        invalid.add(node.name)
+                if all(node.parallel_safe for node in level):
+                    results = list(pool.map(execute, level))
+                else:
+                    results = [execute(node) for node in level]
+                values.update((node.name, result) for node, result in zip(level, results))
+        return values
+
+
+class ProgressGuard:
+    """Stop repeated states in one strategy, keeping comparable history in Stage.data."""
+
+    def __init__(self, strategy, fingerprint, max_repeats=2):
+        if type(max_repeats) is not int or max_repeats < 1:
+            raise ValueError("Expected a positive repeat limit")
+        self.strategy = resolve_strategy(strategy)
+        self.fingerprint = fingerprint
+        self.max_repeats = max_repeats
+        self.name = f"progress@1/{self.strategy.name}/{max_repeats}"
+
+    def step(self, session, stage):
+        inner, last, count = stage.data if stage.name == "progress" else (Stage("start"), None, 0)
+        result = session.step_child(self.strategy, replace(inner, wait_for=None), request=session.task.request,
+                                    slot="guard", history_start=0)
+        if isinstance(result, Reply):
+            return result
+        value = self.fingerprint(session, result)
+        count = count + 1 if value == last else 1
+        if count > self.max_repeats:
+            session.emit("progress_stalled", repeats=count)
+            return Reply("no_progress", "failed")
+        return Stage("progress", (result, value, count), wait_for=result.wait_for)
